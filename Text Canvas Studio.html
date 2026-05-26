@@ -6,7 +6,7 @@
 <title>Text Canvas Studio</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Heebo:wght@400;700;900&family=Rubik:wght@400;700;900&family=Assistant:wght@400;700;800&family=Frank+Ruhl+Libre:wght@400;700;900&family=David+Libre:wght@400;700&family=Bellefair&family=Miriam+Libre:wght@400;700&family=Noto+Serif+Hebrew:wght@400;700&family=Secular+One&family=Suez+One&family=Playfair+Display:ital,wght@0,400;0,700;1,400;1,700&family=Montserrat:wght@400;700;900&family=Bebas+Neue&family=Pacifico&family=Lora:ital,wght@0,400;0,700;1,400&family=Oswald:wght@400;700&family=Roboto+Slab:wght@400;700;900&family=Dancing+Script:wght@400;700&family=Bungee&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bangers&family=Inter:wght@400;500;600;700&family=Heebo:wght@400;700;900&family=Rubik:wght@400;700;900&family=Assistant:wght@400;700;800&family=Frank+Ruhl+Libre:wght@400;700;900&family=David+Libre:wght@400;700&family=Bellefair&family=Miriam+Libre:wght@400;700&family=Noto+Serif+Hebrew:wght@400;700&family=Secular+One&family=Suez+One&family=Playfair+Display:ital,wght@0,400;0,700;1,400;1,700&family=Montserrat:wght@400;700;900&family=Bebas+Neue&family=Pacifico&family=Lora:ital,wght@0,400;0,700;1,400&family=Oswald:wght@400;700&family=Roboto+Slab:wght@400;700;900&family=Dancing+Script:wght@400;700&family=Bungee&display=swap" rel="stylesheet">
 <style>
 :root {
   --ui-bg: #ffffff;
@@ -462,6 +462,7 @@ button.action-btn.danger:hover { background: #fef2f2; border-color: #fecaca; }
     <div class="panel-label" style="margin-bottom:6px">Font</div>
     <select id="prop-font">
       <optgroup label="English">
+        <option value="Bangers">Bangers</option>
         <option value="Inter">Inter</option>
         <option value="Playfair Display">Playfair Display</option>
         <option value="Montserrat">Montserrat</option>
@@ -640,6 +641,10 @@ function showZoomHint() {
 
 // --- Text element creation -------------------------------------------------
 
+function detectDirection(text) {
+  return /[\u0590-\u05FF]/.test(text) ? 'rtl' : 'ltr';
+}
+
 function createTextElement(x, y, opts = {}) {
   const id = state.nextId++;
   const outer = document.createElement('div');
@@ -655,6 +660,7 @@ function createTextElement(x, y, opts = {}) {
   inner.setAttribute('role', 'textbox');
   inner.setAttribute('aria-multiline', 'true');
   inner.textContent = opts.text || '';
+  inner.dir = detectDirection(inner.textContent);
   outer.appendChild(inner);
 
   // 8 resize handles around the outline (only visible when .selected)
@@ -669,8 +675,8 @@ function createTextElement(x, y, opts = {}) {
     id, outer, inner,
     x, y,
     text: opts.text || '',
-    fontSize: opts.fontSize ?? 48,
-    fontFamily: opts.fontFamily || 'Inter',
+    fontSize: opts.fontSize ?? 56,
+    fontFamily: opts.fontFamily || 'Bangers',
     color: opts.color || '#111827',
     bold: opts.bold || false,
     italic: opts.italic || false,
@@ -877,7 +883,10 @@ function attachHandlers(data) {
   // Wire all the resize handles
   outer.querySelectorAll('.handle').forEach(h => attachResizeHandle(h, data));
   // Re-fit the outer (selection box) to the visible text as the user types
-  inner.addEventListener('input', () => applyStyle(data));
+  inner.addEventListener('input', () => {
+    applyStyle(data);
+    data.inner.dir = detectDirection(data.inner.textContent);
+  });
   let drag = null;
 
   outer.addEventListener('pointerdown', (e) => {
@@ -1249,12 +1258,14 @@ function wireBackground() {
       document.querySelectorAll('.bg-card').forEach(c => c.classList.remove('active'));
       card.classList.add('active');
       document.getElementById('bg-layer').style.background = tpl.bg;
+      localStorage.setItem('tcs_bg', tpl.bg);
     });
     container.appendChild(card);
   });
   document.getElementById('bg-color').addEventListener('input', (e) => {
     document.getElementById('bg-layer').style.background = e.target.value;
     document.querySelectorAll('.bg-card').forEach(c => c.classList.remove('active'));
+    localStorage.setItem('tcs_bg', e.target.value);
   });
   document.getElementById('bg-image-btn').addEventListener('click', () => {
     document.getElementById('bg-image-upload').click();
@@ -1267,6 +1278,7 @@ function wireBackground() {
       document.getElementById('bg-layer').style.background =
         `url("${ev.target.result}") center / cover no-repeat`;
       document.querySelectorAll('.bg-card').forEach(c => c.classList.remove('active'));
+      localStorage.setItem('tcs_bg', `url("${ev.target.result}") center / cover no-repeat`);
     };
     reader.readAsDataURL(f);
   });
@@ -1274,6 +1286,7 @@ function wireBackground() {
     document.getElementById('bg-layer').style.background = '#fafafa';
     document.querySelectorAll('.bg-card').forEach(c => c.classList.remove('active'));
     document.getElementById('bg-color').value = '#fafafa';
+    localStorage.removeItem('tcs_bg');
   });
 }
 
@@ -1517,6 +1530,15 @@ function wireGlobal() {
 // --- Boot ------------------------------------------------------------------
 
 function init() {
+  // Restore saved background
+  const saved = localStorage.getItem('tcs_bg');
+  if (saved) {
+    document.getElementById('bg-layer').style.background = saved;
+    if (saved.startsWith('#') && saved.length === 7) {
+      document.getElementById('bg-color').value = saved;
+    }
+  }
+
   wireToolbar();
   wireProps();
   wireBackground();
