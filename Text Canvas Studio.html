@@ -175,8 +175,38 @@ body.panning * { cursor: grabbing !important; }
   overflow-y: auto;
   display: none;
   animation: panelIn 0.18s ease-out;
+  transition: width 0.2s ease, height 0.2s ease;
 }
 .side-panel.show { display: block; }
+.side-panel.minimized {
+  width: 48px;
+  height: 48px;
+  padding: 12px;
+  overflow: hidden;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.side-panel.minimized .panel-title,
+.side-panel.minimized .panel-group { display: none; }
+.side-panel .panel-toggle {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: var(--ui-bg-soft);
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ui-muted);
+  transition: all 0.15s;
+}
+.side-panel .panel-toggle:hover { background: var(--ui-border); color: var(--ui-text); }
 @keyframes panelIn {
   from { opacity: 0; transform: translateY(-4px); }
   to { opacity: 1; transform: translateY(0); }
@@ -426,7 +456,7 @@ button.action-btn.danger:hover { background: #fef2f2; border-color: #fecaca; }
 .side-panel::-webkit-scrollbar-track { background: transparent; }
 
 @media (max-width: 600px) {
-  .side-panel { width: calc(100vw - 32px); right: 16px; left: 16px; }
+  .side-panel:not(.minimized) { width: calc(100vw - 32px); right: 16px; left: 16px; }
   #toolbar { top: 10px; }
 }
 </style>
@@ -456,6 +486,7 @@ button.action-btn.danger:hover { background: #fef2f2; border-color: #fecaca; }
 </div>
 
 <div id="text-props" class="side-panel">
+  <button class="panel-toggle" title="Minimize">−</button>
   <div class="panel-title">Text Properties</div>
 
   <div class="panel-group">
@@ -546,6 +577,7 @@ button.action-btn.danger:hover { background: #fef2f2; border-color: #fecaca; }
 </div>
 
 <div id="bg-props" class="side-panel">
+  <button class="panel-toggle" title="Minimize">−</button>
   <div class="panel-title">Background</div>
   <div class="panel-group">
     <div class="panel-label" style="margin-bottom:8px">Templates (7)</div>
@@ -1528,7 +1560,29 @@ function wireGlobal() {
 
 // --- Boot ------------------------------------------------------------------
 
+function wirePanelToggles() {
+  document.querySelectorAll('.panel-toggle').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const panel = btn.closest('.side-panel');
+      panel.classList.toggle('minimized');
+      btn.textContent = panel.classList.contains('minimized') ? '+' : '\u2212';
+    });
+  });
+  // Click on minimized panel restores it
+  document.querySelectorAll('.side-panel').forEach(panel => {
+    panel.addEventListener('click', (e) => {
+      if (panel.classList.contains('minimized') && e.target === panel) {
+        panel.classList.remove('minimized');
+        panel.querySelector('.panel-toggle').textContent = '\u2212';
+      }
+    });
+  });
+}
+
 function init() {
+  wirePanelToggles();
+
   // Restore saved background
   const saved = localStorage.getItem('tcs_bg');
   if (saved) {
