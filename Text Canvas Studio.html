@@ -90,14 +90,7 @@ body.panning * { cursor: grabbing !important; }
   transform-origin: center;
   white-space: pre-wrap;
   outline: none;
-}
-.text-inner[dir="rtl"] {
-  direction: rtl;
-  text-align: right;
-}
-.text-inner[dir="ltr"] {
-  direction: ltr;
-  text-align: left;
+  unicode-bidi: plaintext;
 }
 /* While editing an empty span, give it just enough box for the caret to
    render and the hit-target to exist — but no visible decoration. */
@@ -667,7 +660,7 @@ function createTextElement(x, y, opts = {}) {
   inner.setAttribute('role', 'textbox');
   inner.setAttribute('aria-multiline', 'true');
   inner.textContent = opts.text || '';
-  inner.dir = detectDirection(inner.textContent);
+  inner.dir = 'auto';
   outer.appendChild(inner);
 
   // 8 resize handles around the outline (only visible when .selected)
@@ -892,7 +885,6 @@ function attachHandlers(data) {
   // Re-fit the outer (selection box) to the visible text as the user types
   inner.addEventListener('input', () => {
     applyStyle(data);
-    data.inner.dir = detectDirection(data.inner.textContent);
   });
   let drag = null;
 
