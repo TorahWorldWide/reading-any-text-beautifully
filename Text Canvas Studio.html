@@ -90,7 +90,14 @@ body.panning * { cursor: grabbing !important; }
   transform-origin: center;
   white-space: pre-wrap;
   outline: none;
-  unicode-bidi: plaintext;
+}
+.text-inner[dir="rtl"] {
+  direction: rtl;
+  text-align: right;
+}
+.text-inner[dir="ltr"] {
+  direction: ltr;
+  text-align: left;
 }
 /* While editing an empty span, give it just enough box for the caret to
    render and the hit-target to exist — but no visible decoration. */
@@ -720,7 +727,7 @@ function applyStyle(data) {
   // 3. Apply text styles + base transform (no counter-translate yet, so we
   //    can measure the inner's true visible bounds)
   inner.style.fontSize   = data.fontSize + 'px';
-  inner.style.fontFamily = `'${data.fontFamily}', 'Inter', system-ui, sans-serif`;
+  inner.style.fontFamily = `'${data.fontFamily}', 'Bangers', system-ui, sans-serif`;
   inner.style.color      = data.color;
   inner.style.fontWeight = data.bold   ? '800'    : '400';
   inner.style.fontStyle  = data.italic ? 'italic' : 'normal';
