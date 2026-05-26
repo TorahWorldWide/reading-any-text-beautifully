@@ -1,0 +1,1537 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Text Canvas Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Heebo:wght@400;700;900&family=Rubik:wght@400;700;900&family=Assistant:wght@400;700;800&family=Frank+Ruhl+Libre:wght@400;700;900&family=David+Libre:wght@400;700&family=Bellefair&family=Miriam+Libre:wght@400;700&family=Noto+Serif+Hebrew:wght@400;700&family=Secular+One&family=Suez+One&family=Playfair+Display:ital,wght@0,400;0,700;1,400;1,700&family=Montserrat:wght@400;700;900&family=Bebas+Neue&family=Pacifico&family=Lora:ital,wght@0,400;0,700;1,400&family=Oswald:wght@400;700&family=Roboto+Slab:wght@400;700;900&family=Dancing+Script:wght@400;700&family=Bungee&display=swap" rel="stylesheet">
+<style>
+:root {
+  --ui-bg: #ffffff;
+  --ui-bg-soft: #f5f5f7;
+  --ui-border: #e5e7eb;
+  --ui-text: #1f2937;
+  --ui-muted: #6b7280;
+  --ui-accent: #111827;
+  --ui-accent-soft: #4f46e5;
+  --ui-shadow: 0 10px 30px rgba(0,0,0,0.08), 0 2px 6px rgba(0,0,0,0.04);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }
+
+html, body {
+  width: 100%; height: 100%;
+  overflow: hidden;
+  font-family: 'Inter', system-ui, -apple-system, Segoe UI, sans-serif;
+  color: var(--ui-text);
+  background: #fafafa;
+}
+
+/* Middle-mouse panning: show grabbing-hand cursor over the entire window */
+body.panning,
+body.panning * { cursor: grabbing !important; }
+
+#bg-layer {
+  position: fixed; inset: 0;
+  z-index: 0;
+  background: #fafafa;
+  transition: background 0.5s ease;
+}
+
+#canvas-content {
+  position: fixed; inset: 0;
+  z-index: 1;
+  transform-origin: 0 0;
+  transform: translate(0px, 0px) scale(1);
+  will-change: transform;
+  pointer-events: none;
+}
+
+#paint-canvas {
+  position: absolute; inset: 0;
+  pointer-events: none;
+}
+#paint-canvas.active { pointer-events: auto; cursor: crosshair; }
+
+#text-layer {
+  position: absolute; inset: 0;
+  pointer-events: none;
+}
+
+.text-element {
+  position: absolute;
+  pointer-events: auto;
+  cursor: grab;
+  user-select: none;
+  white-space: pre-wrap;
+  outline: none;
+  transition: outline-color 0.15s;
+  will-change: transform, left, top;
+  max-width: 90vw;
+}
+/* Box appears only when you explicitly click an existing text (.selected)
+   or when editing an existing text via double-click (.editing).
+   Fresh "click empty to type" texts get neither — just the blinking caret. */
+.text-element.selected,
+.text-element.editing {
+  outline: 1.5px solid var(--ui-accent-soft);
+  outline-offset: 5px;
+  border-radius: 3px;
+}
+.text-element.editing { cursor: text; }
+.text-element.dragging,
+.text-element.physics { cursor: grabbing; }
+
+.text-inner {
+  display: inline-block;
+  transform-origin: center;
+  white-space: pre-wrap;
+  outline: none;
+  unicode-bidi: plaintext;
+}
+/* While editing an empty span, give it just enough box for the caret to
+   render and the hit-target to exist — but no visible decoration. */
+.text-inner[contenteditable="true"] {
+  min-width: 4px;
+  min-height: 1em;
+}
+
+/* Resize handles — appear only when a text is *selected* (clicked).
+   Not shown while typing/editing, because the caret + handles would clash. */
+.handle {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  background: white;
+  border: 1.5px solid var(--ui-accent-soft);
+  border-radius: 50%;
+  pointer-events: auto;
+  display: none;
+  z-index: 10;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.18);
+}
+.text-element.selected:not(.editing) .handle { display: block; }
+.handle-nw { top: -11px; left: -11px; cursor: nwse-resize; }
+.handle-ne { top: -11px; right: -11px; cursor: nesw-resize; }
+.handle-se { bottom: -11px; right: -11px; cursor: nwse-resize; }
+.handle-sw { bottom: -11px; left: -11px; cursor: nesw-resize; }
+.handle-n  { top: -11px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+.handle-s  { bottom: -11px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+.handle-e  { top: 50%; right: -11px; transform: translateY(-50%); cursor: ew-resize; }
+.handle-w  { top: 50%; left: -11px; transform: translateY(-50%); cursor: ew-resize; }
+/* No pointer events on handles while dragging/physics/editing, to avoid catching mid-motion */
+.text-element.dragging .handle,
+.text-element.physics .handle,
+.text-element.editing .handle { pointer-events: none; }
+
+/* Toolbar */
+#toolbar {
+  position: fixed;
+  top: 16px; left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  display: flex; gap: 2px;
+  padding: 6px;
+  background: var(--ui-bg);
+  border: 1px solid var(--ui-border);
+  border-radius: 14px;
+  box-shadow: var(--ui-shadow);
+  backdrop-filter: blur(20px);
+  background: rgba(255,255,255,0.92);
+}
+.tb-btn {
+  width: 38px; height: 38px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--ui-text);
+  transition: all 0.15s ease;
+  font-size: 16px;
+}
+.tb-btn:hover { background: var(--ui-bg-soft); }
+.tb-btn.active { background: var(--ui-accent); color: white; }
+.tb-btn svg { width: 18px; height: 18px; stroke-width: 2; }
+.tb-divider { width: 1px; align-self: stretch; background: var(--ui-border); margin: 6px 4px; }
+
+/* Side panels */
+.side-panel {
+  position: fixed;
+  top: 70px;
+  right: 16px;
+  width: 280px;
+  z-index: 99;
+  background: rgba(255,255,255,0.96);
+  backdrop-filter: blur(20px);
+  border: 1px solid var(--ui-border);
+  border-radius: 14px;
+  box-shadow: var(--ui-shadow);
+  padding: 18px;
+  max-height: calc(100vh - 90px);
+  overflow-y: auto;
+  display: none;
+  animation: panelIn 0.18s ease-out;
+}
+.side-panel.show { display: block; }
+@keyframes panelIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.panel-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 14px;
+  color: var(--ui-text);
+  letter-spacing: -0.01em;
+}
+.panel-row {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 8px;
+  gap: 8px;
+}
+.panel-label {
+  font-size: 10.5px;
+  color: var(--ui-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+}
+.panel-group {
+  margin-bottom: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--ui-border);
+}
+.panel-group:last-child { border-bottom: none; padding-bottom: 0; margin-bottom: 0; }
+
+input[type=range] {
+  -webkit-appearance: none; appearance: none;
+  width: 100%;
+  height: 4px;
+  background: var(--ui-border);
+  border-radius: 999px;
+  outline: none;
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px; height: 16px;
+  border-radius: 50%;
+  background: var(--ui-accent);
+  cursor: pointer;
+  border: 2px solid white;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.25);
+  transition: transform 0.1s;
+}
+input[type=range]::-webkit-slider-thumb:hover { transform: scale(1.15); }
+input[type=range]::-moz-range-thumb {
+  width: 14px; height: 14px;
+  border-radius: 50%;
+  background: var(--ui-accent);
+  cursor: pointer;
+  border: 2px solid white;
+}
+
+input[type=color] {
+  width: 36px; height: 30px;
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+  cursor: pointer;
+  background: none;
+  padding: 0;
+  overflow: hidden;
+}
+input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+input[type=color]::-webkit-color-swatch { border: none; border-radius: 5px; }
+
+select {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  font-size: 13px;
+  font-family: inherit;
+  background: white;
+  cursor: pointer;
+  color: var(--ui-text);
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath fill='none' stroke='%236b7280' stroke-width='1.5' d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  padding-right: 28px;
+}
+select:focus { outline: none; border-color: var(--ui-accent-soft); }
+
+button.action-btn {
+  padding: 7px 11px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: white;
+  cursor: pointer;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--ui-text);
+  font-weight: 500;
+  transition: all 0.15s;
+}
+button.action-btn:hover { background: var(--ui-bg-soft); }
+button.action-btn.active { background: var(--ui-accent); color: white; border-color: var(--ui-accent); }
+button.action-btn.danger { color: #dc2626; }
+button.action-btn.danger:hover { background: #fef2f2; border-color: #fecaca; }
+
+.bg-templates {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.bg-card {
+  aspect-ratio: 1;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 2px solid transparent;
+  transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+}
+.bg-card:hover { transform: scale(1.06); }
+.bg-card.active { border-color: var(--ui-accent); box-shadow: 0 0 0 2px white inset, 0 2px 6px rgba(0,0,0,0.15); }
+
+.range-value {
+  font-size: 11px;
+  color: var(--ui-muted);
+  min-width: 38px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+#hint {
+  position: fixed;
+  bottom: 18px; left: 50%;
+  transform: translateX(-50%);
+  background: rgba(17,24,39,0.88);
+  color: white;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  z-index: 100;
+  opacity: 0;
+  transition: opacity 0.3s;
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+  letter-spacing: 0.01em;
+}
+#hint.show { opacity: 1; }
+
+/* Effect keyframes */
+@keyframes fx-glow {
+  0%, 100% { text-shadow: 0 0 8px currentColor, 0 0 14px currentColor; }
+  50% { text-shadow: 0 0 18px currentColor, 0 0 32px currentColor, 0 0 48px currentColor; }
+}
+@keyframes fx-shake {
+  0%,100% { transform: translate(0,0); }
+  10% { transform: translate(-2px, 1px); }
+  20% { transform: translate(3px, -1px); }
+  30% { transform: translate(-1px, 2px); }
+  40% { transform: translate(2px, 1px); }
+  50% { transform: translate(-3px, -2px); }
+  60% { transform: translate(2px, 3px); }
+  70% { transform: translate(-2px, -1px); }
+  80% { transform: translate(2px, 2px); }
+  90% { transform: translate(-1px, -2px); }
+}
+@keyframes fx-slide {
+  0%, 100% { transform: translateX(-18px); }
+  50% { transform: translateX(18px); }
+}
+@keyframes fx-bounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-22px); }
+}
+@keyframes fx-wave {
+  0%, 100% { transform: rotate(-4deg); }
+  50% { transform: rotate(4deg); }
+}
+@keyframes fx-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.15); }
+}
+@keyframes fx-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+@keyframes fx-float {
+  0%, 100% { transform: translate(-3px, -4px); }
+  33% { transform: translate(3px, 3px); }
+  66% { transform: translate(-2px, 4px); }
+}
+@keyframes fx-rainbow {
+  0% { filter: hue-rotate(0deg); }
+  100% { filter: hue-rotate(360deg); }
+}
+@keyframes fx-jelly {
+  0%, 100% { transform: scale(1,1); }
+  25% { transform: scale(1.12, 0.88); }
+  50% { transform: scale(0.92, 1.08); }
+  75% { transform: scale(1.05, 0.95); }
+}
+@keyframes fx-heartbeat {
+  0%, 100% { transform: scale(1); }
+  10%, 30% { transform: scale(1.15); }
+  20%, 40% { transform: scale(0.95); }
+  50% { transform: scale(1); }
+}
+
+.fx-glow { animation: fx-glow 2s ease-in-out infinite; }
+.fx-shake { animation: fx-shake 0.6s ease-in-out infinite; }
+.fx-slide { animation: fx-slide 2.4s ease-in-out infinite; }
+.fx-bounce { animation: fx-bounce 1.3s cubic-bezier(0.4,0,0.6,1) infinite; }
+.fx-wave { animation: fx-wave 2s ease-in-out infinite; }
+.fx-pulse { animation: fx-pulse 1.6s ease-in-out infinite; }
+.fx-spin { animation: fx-spin 5s linear infinite; }
+.fx-float { animation: fx-float 3.5s ease-in-out infinite; }
+.fx-rainbow { animation: fx-rainbow 4s linear infinite; }
+.fx-jelly { animation: fx-jelly 1.6s ease-in-out infinite; }
+.fx-heartbeat { animation: fx-heartbeat 1.4s ease-in-out infinite; }
+
+/* Disable animation while physics or dragging so position is honored */
+.text-element.dragging, .text-element.physics { animation: none !important; }
+
+#paint-props {
+  position: fixed;
+  bottom: 18px; left: 50%;
+  transform: translateX(-50%);
+  z-index: 99;
+  background: rgba(255,255,255,0.95);
+  backdrop-filter: blur(20px);
+  border: 1px solid var(--ui-border);
+  border-radius: 14px;
+  box-shadow: var(--ui-shadow);
+  padding: 10px 16px;
+  display: none;
+  align-items: center;
+  gap: 16px;
+  animation: panelIn 0.18s ease-out;
+}
+#paint-props.show { display: flex; }
+#paint-props .row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--ui-muted); font-weight: 500; }
+#paint-props .row span:first-child { text-transform: uppercase; letter-spacing: 0.05em; font-size: 10.5px; }
+
+/* Scrollbar */
+.side-panel::-webkit-scrollbar { width: 6px; }
+.side-panel::-webkit-scrollbar-thumb { background: var(--ui-border); border-radius: 999px; }
+.side-panel::-webkit-scrollbar-track { background: transparent; }
+
+@media (max-width: 600px) {
+  .side-panel { width: calc(100vw - 32px); right: 16px; left: 16px; }
+  #toolbar { top: 10px; }
+}
+</style>
+</head>
+<body>
+
+<div id="bg-layer"></div>
+<div id="canvas-content">
+  <canvas id="paint-canvas"></canvas>
+  <div id="text-layer"></div>
+</div>
+
+<div id="toolbar">
+  <button class="tb-btn" id="btn-add-text" title="Add text (double-click canvas)">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V5h16v2"/><path d="M9 19h6"/><path d="M12 5v14"/></svg>
+  </button>
+  <button class="tb-btn" id="btn-paint" title="Paint mode">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M18.37 2.63a2.12 2.12 0 113 3L7 20l-4 1 1-4z"/></svg>
+  </button>
+  <button class="tb-btn" id="btn-bg" title="Background">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+  </button>
+  <div class="tb-divider"></div>
+  <button class="tb-btn" id="btn-clear" title="Clear everything">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>
+  </button>
+</div>
+
+<div id="text-props" class="side-panel">
+  <div class="panel-title">Text Properties</div>
+
+  <div class="panel-group">
+    <div class="panel-label" style="margin-bottom:6px">Font</div>
+    <select id="prop-font">
+      <optgroup label="English">
+        <option value="Inter">Inter</option>
+        <option value="Playfair Display">Playfair Display</option>
+        <option value="Montserrat">Montserrat</option>
+        <option value="Bebas Neue">Bebas Neue</option>
+        <option value="Pacifico">Pacifico</option>
+        <option value="Lora">Lora</option>
+        <option value="Oswald">Oswald</option>
+        <option value="Roboto Slab">Roboto Slab</option>
+        <option value="Dancing Script">Dancing Script</option>
+        <option value="Bungee">Bungee</option>
+      </optgroup>
+      <optgroup label="Hebrew">
+        <option value="Heebo">Heebo · היבו</option>
+        <option value="Rubik">Rubik · רוביק</option>
+        <option value="Assistant">Assistant · אסיסטנט</option>
+        <option value="Frank Ruhl Libre">Frank Ruhl · פרנק רוהל</option>
+        <option value="David Libre">David · דוד</option>
+        <option value="Bellefair">Bellefair · בלפר</option>
+        <option value="Miriam Libre">Miriam · מרים</option>
+        <option value="Noto Serif Hebrew">Noto Hebrew · נוטו</option>
+        <option value="Secular One">Secular · סקולר</option>
+        <option value="Suez One">Suez · סואץ</option>
+      </optgroup>
+    </select>
+  </div>
+
+  <div class="panel-group">
+    <div class="panel-row"><span class="panel-label">Size</span><span class="range-value" id="size-val">42</span></div>
+    <input type="range" id="prop-size" min="12" max="280" value="42">
+  </div>
+
+  <div class="panel-group">
+    <div class="panel-row"><span class="panel-label">Width (stretch)</span><span class="range-value" id="stretch-val">100%</span></div>
+    <input type="range" id="prop-stretch" min="30" max="320" value="100">
+  </div>
+
+  <div class="panel-group">
+    <div class="panel-row"><span class="panel-label">Slant</span><span class="range-value" id="slant-val">0°</span></div>
+    <input type="range" id="prop-slant" min="-30" max="30" value="0">
+  </div>
+
+  <div class="panel-group">
+    <div class="panel-row">
+      <span class="panel-label">Style</span>
+      <div style="display:flex; gap:6px">
+        <button class="action-btn" id="prop-bold" style="font-weight:800; min-width:34px">B</button>
+        <button class="action-btn" id="prop-italic" style="font-style:italic; min-width:34px">I</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel-group">
+    <div class="panel-row">
+      <span class="panel-label">Color</span>
+      <input type="color" id="prop-color" value="#111827">
+    </div>
+  </div>
+
+  <div class="panel-group">
+    <div class="panel-label" style="margin-bottom:6px">Effect / Motion</div>
+    <select id="prop-effect">
+      <option value="none">None</option>
+      <option value="glow">Glow</option>
+      <option value="shake">Shake</option>
+      <option value="slide">Side to side</option>
+      <option value="bounce">Bounce up/down</option>
+      <option value="wave">Wave rotate</option>
+      <option value="pulse">Pulse scale</option>
+      <option value="spin">Spin</option>
+      <option value="float">Float drift</option>
+      <option value="rainbow">Rainbow</option>
+      <option value="jelly">Jelly squish</option>
+      <option value="heartbeat">Heartbeat</option>
+    </select>
+  </div>
+
+  <div class="panel-group" style="display:flex; gap:6px">
+    <button class="action-btn danger" id="prop-delete" style="flex:1">Delete</button>
+    <button class="action-btn" id="prop-duplicate" style="flex:1">Duplicate</button>
+  </div>
+</div>
+
+<div id="bg-props" class="side-panel">
+  <div class="panel-title">Background</div>
+  <div class="panel-group">
+    <div class="panel-label" style="margin-bottom:8px">Templates (7)</div>
+    <div class="bg-templates" id="bg-templates"></div>
+  </div>
+  <div class="panel-group">
+    <div class="panel-row">
+      <span class="panel-label">Custom color</span>
+      <input type="color" id="bg-color" value="#fafafa">
+    </div>
+    <div style="margin-top: 10px">
+      <input type="file" id="bg-image-upload" accept="image/*" style="display:none">
+      <button class="action-btn" style="width:100%" id="bg-image-btn">Upload image…</button>
+    </div>
+  </div>
+  <div class="panel-group">
+    <button class="action-btn" id="bg-reset" style="width:100%">Reset to default</button>
+  </div>
+</div>
+
+<div id="paint-props">
+  <div class="row">
+    <span>Brush</span>
+    <input type="color" id="paint-color" value="#111827">
+  </div>
+  <div class="row">
+    <span>Size</span>
+    <input type="range" id="paint-size" min="1" max="80" value="6" style="width:90px">
+    <span class="range-value" id="paint-size-val">6</span>
+  </div>
+  <button class="action-btn" id="paint-eraser">Eraser</button>
+  <button class="action-btn" id="paint-clear">Clear paint</button>
+</div>
+
+<div id="hint"></div>
+
+<script>
+'use strict';
+
+const BG_TEMPLATES = [
+  { name: 'Soft',    bg: '#fafafa' },
+  { name: 'Cream',   bg: 'linear-gradient(135deg, #fdf6e3, #f5e9c8)' },
+  { name: 'Sky',     bg: 'linear-gradient(135deg, #dbeafe, #bfdbfe 70%, #a5b4fc)' },
+  { name: 'Sunset',  bg: 'linear-gradient(135deg, #fce7f3 0%, #fed7aa 55%, #fbcfe8 100%)' },
+  { name: 'Forest',  bg: 'linear-gradient(135deg, #d1fae5, #a7f3d0 70%, #6ee7b7)' },
+  { name: 'Night',   bg: 'linear-gradient(180deg, #1e1b4b, #0f172a)' },
+  { name: 'Mono',    bg: '#0a0a0a' }
+];
+
+const state = {
+  elements: new Map(),
+  selectedId: null,
+  mode: 'normal',
+  paint: {
+    color: '#111827',
+    size: 6,
+    isErasing: false,
+    isDrawing: false,
+    lastX: 0, lastY: 0
+  },
+  nextId: 1,
+  physicsRunning: false
+};
+
+// Viewport (zoom + pan). transform-origin is 0,0 on #canvas-content.
+// Screen point (vx,vy) ↔ local point (lx,ly):
+//   vx = lx * scale + x     |   lx = (vx - x) / scale
+const viewport = { x: 0, y: 0, scale: 1, min: 0.01, max: 200 };
+
+function applyViewport() {
+  document.getElementById('canvas-content').style.transform =
+    `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.scale})`;
+}
+
+function viewportToLocal(vx, vy) {
+  return {
+    x: (vx - viewport.x) / viewport.scale,
+    y: (vy - viewport.y) / viewport.scale
+  };
+}
+
+let zoomHintTimer;
+function showZoomHint() {
+  const pct = viewport.scale >= 1
+    ? Math.round(viewport.scale * 100) + '%'
+    : viewport.scale.toFixed(2).replace(/^0/, '') + '×';
+  const h = document.getElementById('hint');
+  h.textContent = `Zoom ${pct}`;
+  h.classList.add('show');
+  clearTimeout(zoomHintTimer);
+  zoomHintTimer = setTimeout(() => h.classList.remove('show'), 900);
+}
+
+// --- Text element creation -------------------------------------------------
+
+function createTextElement(x, y, opts = {}) {
+  const id = state.nextId++;
+  const outer = document.createElement('div');
+  outer.className = 'text-element';
+  outer.dataset.id = id;
+  outer.style.left = x + 'px';
+  outer.style.top = y + 'px';
+
+  const inner = document.createElement('span');
+  inner.className = 'text-inner';
+  // Expose as an editable text field so Chrome (and screen readers / a11y
+  // tools like HVT) classify the element as Edit instead of Group.
+  inner.setAttribute('role', 'textbox');
+  inner.setAttribute('aria-multiline', 'true');
+  inner.textContent = opts.text || '';
+  outer.appendChild(inner);
+
+  // 8 resize handles around the outline (only visible when .selected)
+  ['nw','n','ne','e','se','s','sw','w'].forEach(p => {
+    const h = document.createElement('div');
+    h.className = 'handle handle-' + p;
+    h.dataset.handle = p;
+    outer.appendChild(h);
+  });
+
+  const data = {
+    id, outer, inner,
+    x, y,
+    text: opts.text || '',
+    fontSize: opts.fontSize ?? 48,
+    fontFamily: opts.fontFamily || 'Inter',
+    color: opts.color || '#111827',
+    bold: opts.bold || false,
+    italic: opts.italic || false,
+    stretch: opts.stretch ?? 1.0,
+    scaleY:  opts.scaleY  ?? 1,
+    slant: opts.slant ?? 0,
+    effect: opts.effect || 'none',
+    vx: 0, vy: 0,
+    isPhysics: false,
+    editing: false,
+    createdAt: performance.now(),
+    wasQuiet: opts.quiet === true
+  };
+
+  state.elements.set(id, data);
+  applyStyle(data);
+  attachHandlers(data);
+  document.getElementById('text-layer').appendChild(outer);
+
+  // "quiet" = clean type-in mode (just caret, no box). Used for fresh
+  // empty-canvas clicks. Existing-text interactions show the box.
+  const quiet = opts.quiet === true;
+  selectText(id, { showBox: !quiet });
+  if (opts.startEditing !== false) {
+    enterEditMode(data, { showBox: !quiet });
+  }
+  return data;
+}
+
+function applyStyle(data) {
+  const { outer, inner } = data;
+
+  // 1. Position outer at the logical (visible) top-left
+  outer.style.left = data.x + 'px';
+  outer.style.top  = data.y + 'px';
+
+  // 2. Reset outer sizing so it briefly auto-fits to inner's intrinsic layout
+  outer.style.width  = '';
+  outer.style.height = '';
+
+  // 3. Apply text styles + base transform (no counter-translate yet, so we
+  //    can measure the inner's true visible bounds)
+  inner.style.fontSize   = data.fontSize + 'px';
+  inner.style.fontFamily = `'${data.fontFamily}', 'Inter', system-ui, sans-serif`;
+  inner.style.color      = data.color;
+  inner.style.fontWeight = data.bold   ? '800'    : '400';
+  inner.style.fontStyle  = data.italic ? 'italic' : 'normal';
+  inner.style.transformOrigin = '0 0';
+  inner.style.transform = `scaleX(${data.stretch}) scaleY(${data.scaleY ?? 1}) skewX(${data.slant}deg)`;
+
+  // 4. Effects classes — applied before measuring so any layout impact
+  //    from `fx-*` selectors is captured.
+  outer.classList.remove(
+    'fx-glow','fx-shake','fx-slide','fx-bounce','fx-wave',
+    'fx-pulse','fx-spin','fx-float','fx-rainbow','fx-jelly','fx-heartbeat'
+  );
+  if (data.effect && data.effect !== 'none') {
+    outer.classList.add('fx-' + data.effect);
+  }
+
+  // 5. Measure inner's actual on-screen bounding box vs outer's reference
+  //    box, then re-size outer so its outline is tight against the visible
+  //    text, regardless of how the transform skewed/stretched the inner.
+  const innerRect = inner.getBoundingClientRect();
+  const outerRect = outer.getBoundingClientRect();
+  const s = viewport.scale || 1;
+
+  // Local-coordinate offset from outer's layout top-left to visible inner's top-left
+  const offX = (innerRect.left - outerRect.left) / s;
+  const offY = (innerRect.top  - outerRect.top)  / s;
+
+  // Visible inner dimensions in local coords
+  const visW = Math.max(1, innerRect.width  / s);
+  const visH = Math.max(1, innerRect.height / s);
+
+  // 6. Set outer to exactly wrap the visible inner, and counter-translate
+  //    inner so its visible top-left snaps to outer's (0,0).
+  outer.style.width  = visW + 'px';
+  outer.style.height = visH + 'px';
+  inner.style.transform =
+    `translate(${-offX}px, ${-offY}px) scaleX(${data.stretch}) scaleY(${data.scaleY ?? 1}) skewX(${data.slant}deg)`;
+}
+
+// --- Handlers --------------------------------------------------------------
+
+function attachResizeHandle(handle, data) {
+  const pos = handle.dataset.handle;
+  const east  = pos.includes('e');
+  const west  = pos.includes('w');
+  const north = pos.includes('n');
+  const south = pos.includes('s');
+
+  handle.addEventListener('pointerdown', (e) => {
+    e.stopPropagation(); // don't start a drag on the outer
+    const rect = data.outer.getBoundingClientRect();
+    const s = viewport.scale || 1;
+    const r = {
+      mx: e.clientX, my: e.clientY,
+      fontSize: data.fontSize,
+      stretch: data.stretch,
+      scaleY:  data.scaleY ?? 1,
+      // Screen-pixel size at drag start (used for stretch/font-size factor math)
+      width:  Math.max(1, rect.width),
+      height: Math.max(1, rect.height),
+      // Anchor edges in LOCAL coords (the side opposite the handle stays put)
+      anchorRight:  data.x + rect.width  / s,
+      anchorBottom: data.y + rect.height / s,
+      dataX: data.x, dataY: data.y
+    };
+    data.outer.classList.add('resizing');
+
+    const onMove = (ev) => {
+      const dx = ev.clientX - r.mx;
+      const dy = ev.clientY - r.my;
+
+      // SIGNED target sizes — going negative means the cursor crossed past
+      // the opposite anchor, which should FLIP the text to the other side
+      // and keep growing. No clamp on the low end — full freedom.
+      let targetW_signed = r.width;
+      let targetH_signed = r.height;
+      if (east || west)  targetW_signed = r.width  + (east  ?  dx : -dx);
+      if (north || south) targetH_signed = r.height + (south ?  dy : -dy);
+
+      const MIN_W = 4, MIN_H = 4;
+      const targetW_mag = Math.max(MIN_W, Math.abs(targetW_signed));
+      const targetH_mag = Math.max(MIN_H, Math.abs(targetH_signed));
+      const widthMagRatio  = targetW_mag / r.width;
+      const heightMagRatio = targetH_mag / r.height;
+
+      // fontSize carries the magnitude of visible height (always positive).
+      // scaleY is just ±1 (sign for vertical flip).
+      if (north || south) {
+        data.fontSize = Math.max(6, Math.min(600, r.fontSize * heightMagRatio));
+        const flipY = Math.sign(targetH_signed) || 1;
+        data.scaleY = (Math.sign(r.scaleY) || 1) * flipY;
+      }
+
+      // stretch carries width magnitude AND horizontal-flip sign.
+      // Divide widthMagRatio by heightMagRatio so the fontSize change
+      // doesn't bleed into the visible width — cursor still tracks the edge.
+      if (east || west) {
+        const stretchMag = Math.abs(r.stretch) * widthMagRatio / heightMagRatio;
+        const flipX = Math.sign(targetW_signed) || 1;
+        const stretchSign = (Math.sign(r.stretch) || 1) * flipX;
+        data.stretch = Math.max(-8, Math.min(8, stretchMag * stretchSign));
+      } else if (north || south) {
+        // N/S only: fontSize change also affects intrinsic width. Keep
+        // visible width constant by inverting the heightMagRatio in stretch.
+        const stretchMag = Math.abs(r.stretch) / heightMagRatio;
+        const stretchSign = Math.sign(r.stretch) || 1;
+        data.stretch = Math.max(-8, Math.min(8, stretchMag * stretchSign));
+      }
+
+      // applyStyle re-fits outer to the visible (post-flip) inner bounds
+      applyStyle(data);
+
+      // Anchor compensation: keep the OPPOSITE edge/corner fixed in screen
+      // space. When the cursor crosses the anchor, the visible text appears
+      // on the OTHER side of the anchor — so we flip data.x/y accordingly.
+      const newRect = data.outer.getBoundingClientRect();
+      const sNow = viewport.scale || 1;
+      const newW_local = newRect.width  / sNow;
+      const newH_local = newRect.height / sNow;
+
+      if (east || west) {
+        const flippedX = targetW_signed < 0;
+        if (west) {
+          // Anchor = right edge (r.anchorRight). Normal: text extends LEFT
+          // from anchor. Flipped: text extends RIGHT from anchor.
+          data.x = flippedX ? r.anchorRight : r.anchorRight - newW_local;
+        } else {
+          // Anchor = left edge (r.dataX). Normal: text extends RIGHT.
+          // Flipped: text extends LEFT from anchor.
+          data.x = flippedX ? r.dataX - newW_local : r.dataX;
+        }
+        data.outer.style.left = data.x + 'px';
+      }
+      if (north || south) {
+        const flippedY = targetH_signed < 0;
+        if (north) {
+          data.y = flippedY ? r.anchorBottom : r.anchorBottom - newH_local;
+        } else {
+          data.y = flippedY ? r.dataY - newH_local : r.dataY;
+        }
+        data.outer.style.top = data.y + 'px';
+      }
+      updatePropsPanel();
+    };
+    const onUp = () => {
+      data.outer.classList.remove('resizing');
+      state.suppressNextClick = true;
+      document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerup', onUp);
+      document.removeEventListener('pointercancel', onUp);
+    };
+    document.addEventListener('pointermove', onMove);
+    document.addEventListener('pointerup', onUp);
+    document.addEventListener('pointercancel', onUp);
+  });
+}
+
+function attachHandlers(data) {
+  const { outer, inner } = data;
+  // Wire all the resize handles
+  outer.querySelectorAll('.handle').forEach(h => attachResizeHandle(h, data));
+  // Re-fit the outer (selection box) to the visible text as the user types
+  inner.addEventListener('input', () => applyStyle(data));
+  let drag = null;
+
+  outer.addEventListener('pointerdown', (e) => {
+    if (state.mode === 'paint') return;
+    if (data.editing) return;
+    e.stopPropagation();
+    // Clicking an existing text shows the box (per user-requested behavior)
+    selectText(data.id, { showBox: true });
+    data.isPhysics = false;
+    data.vx = 0; data.vy = 0;
+    outer.classList.remove('physics');
+    drag = {
+      startX: e.clientX,
+      startY: e.clientY,
+      elX: data.x,
+      elY: data.y,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      lastT: performance.now(),
+      vx: 0, vy: 0,
+      moved: false
+    };
+    try { outer.setPointerCapture(e.pointerId); } catch (_) {}
+    outer.classList.add('dragging');
+  });
+
+  outer.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const s = viewport.scale;
+    // Convert screen deltas to local (canvas-content) deltas
+    const dx = (e.clientX - drag.startX) / s;
+    const dy = (e.clientY - drag.startY) / s;
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) drag.moved = true;
+    data.x = drag.elX + dx;
+    data.y = drag.elY + dy;
+    outer.style.left = data.x + 'px';
+    outer.style.top = data.y + 'px';
+
+    const now = performance.now();
+    const dt = Math.max(1, now - drag.lastT);
+    // Velocity in local pixels per ~16ms frame
+    const instVx = (e.clientX - drag.lastX) / dt * 16 / s;
+    const instVy = (e.clientY - drag.lastY) / dt * 16 / s;
+    drag.vx = drag.vx * 0.4 + instVx * 0.6;
+    drag.vy = drag.vy * 0.4 + instVy * 0.6;
+    drag.lastX = e.clientX;
+    drag.lastY = e.clientY;
+    drag.lastT = now;
+  });
+
+  function endDrag(e) {
+    if (!drag) return;
+    try { outer.releasePointerCapture(e.pointerId); } catch (_) {}
+    outer.classList.remove('dragging');
+    // If the user actually moved, the trailing synthetic click should be
+    // suppressed so it doesn't spawn a new empty text on the canvas.
+    if (drag.moved) state.suppressNextClick = true;
+    // Speed is in local units; compare in screen units so the flick threshold
+    // is consistent regardless of zoom level.
+    const speed = Math.hypot(drag.vx, drag.vy) * viewport.scale;
+    if (speed > 6 && drag.moved) {
+      data.vx = drag.vx;
+      data.vy = drag.vy;
+      data.isPhysics = true;
+      outer.classList.add('physics');
+      startPhysicsLoop();
+    }
+    drag = null;
+  }
+  outer.addEventListener('pointerup', endDrag);
+  outer.addEventListener('pointercancel', endDrag);
+
+  outer.addEventListener('dblclick', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    enterEditMode(data);
+  });
+}
+
+function enterEditMode(data, options = {}) {
+  const { showBox = true } = options;
+  if (data.editing) {
+    // Already editing — upgrade the visual (e.g., dbl-clicking a quiet text)
+    if (showBox) data.outer.classList.add('editing');
+    data.inner.focus();
+    return;
+  }
+  data.editing = true;
+  data.isPhysics = false;
+  data.vx = 0; data.vy = 0;
+  data.outer.classList.remove('physics');
+  if (showBox) data.outer.classList.add('editing');
+  data.inner.contentEditable = 'true';
+  data.inner.focus();
+
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  const range = document.createRange();
+  if (data.inner.textContent.length > 0) {
+    range.selectNodeContents(data.inner);
+  } else {
+    // Empty — just position caret at the start
+    range.setStart(data.inner, 0);
+    range.collapse(true);
+  }
+  sel.addRange(range);
+
+  const exit = () => {
+    data.editing = false;
+    data.outer.classList.remove('editing');
+    data.inner.contentEditable = 'false';
+    data.text = data.inner.textContent;
+    data.inner.removeEventListener('blur', exit);
+    if (data.text.trim() === '') {
+      data.outer.remove();
+      state.elements.delete(data.id);
+      if (state.selectedId === data.id) selectText(null);
+    }
+  };
+  data.inner.addEventListener('blur', exit);
+}
+
+// --- Selection -------------------------------------------------------------
+
+function selectText(id, options = {}) {
+  const { showBox = true } = options;
+  state.selectedId = id;
+  state.elements.forEach((d) => {
+    if (d.id === id) {
+      d.outer.classList.toggle('selected', showBox);
+    } else {
+      d.outer.classList.remove('selected');
+    }
+  });
+  const panel = document.getElementById('text-props');
+  if (id !== null && state.elements.has(id)) {
+    panel.classList.add('show');
+    document.getElementById('bg-props').classList.remove('show');
+    updatePropsPanel();
+  } else {
+    panel.classList.remove('show');
+  }
+}
+
+function updatePropsPanel() {
+  const d = state.elements.get(state.selectedId);
+  if (!d) return;
+  document.getElementById('prop-font').value = d.fontFamily;
+  document.getElementById('prop-size').value = d.fontSize;
+  document.getElementById('size-val').textContent = d.fontSize;
+  document.getElementById('prop-stretch').value = Math.round(d.stretch * 100);
+  document.getElementById('stretch-val').textContent = Math.round(d.stretch * 100) + '%';
+  document.getElementById('prop-slant').value = d.slant;
+  document.getElementById('slant-val').textContent = d.slant + '°';
+  document.getElementById('prop-color').value = rgbToHex(d.color);
+  document.getElementById('prop-effect').value = d.effect;
+  document.getElementById('prop-bold').classList.toggle('active', d.bold);
+  document.getElementById('prop-italic').classList.toggle('active', d.italic);
+}
+
+function rgbToHex(c) {
+  if (!c) return '#111827';
+  if (c.startsWith('#')) return c;
+  const m = c.match(/(\d+),\s*(\d+),\s*(\d+)/);
+  if (!m) return '#111827';
+  return '#' + [m[1], m[2], m[3]].map(n => (+n).toString(16).padStart(2, '0')).join('');
+}
+
+// --- Physics ---------------------------------------------------------------
+
+function startPhysicsLoop() {
+  if (state.physicsRunning) return;
+  state.physicsRunning = true;
+  const GRAVITY = 0.8;
+  const BOUNCE = 0.62;
+  const FRICTION = 0.92;
+  const MIN_VEL = 0.25;
+
+  function step() {
+    let anyActive = false;
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    const s = viewport.scale;
+    // Visible-viewport edges in local coords
+    const xMin = -viewport.x / s;
+    const xMax0 = (W - viewport.x) / s;
+    const yMin = -viewport.y / s;
+    const yMax0 = (H - viewport.y) / s;
+
+    state.elements.forEach((d) => {
+      if (!d.isPhysics) return;
+      anyActive = true;
+
+      // Keep screen-feel of gravity consistent across zoom levels
+      d.vy += GRAVITY / s;
+      d.x += d.vx;
+      d.y += d.vy;
+
+      const w = d.outer.offsetWidth;
+      const h = d.outer.offsetHeight;
+
+      // Left wall
+      if (d.x < xMin) { d.x = xMin; d.vx = -d.vx * BOUNCE; }
+      // Right wall
+      if (d.x + w > xMax0) { d.x = xMax0 - w; d.vx = -d.vx * BOUNCE; }
+      // Ceiling
+      if (d.y < yMin) { d.y = yMin; d.vy = -d.vy * BOUNCE * 0.5; }
+      // Floor
+      if (d.y + h >= yMax0) {
+        d.y = yMax0 - h;
+        if (Math.abs(d.vy) < 2.2 / s) {
+          d.vy = 0;
+          d.vx *= FRICTION;
+        } else {
+          d.vy = -d.vy * BOUNCE;
+          d.vx *= FRICTION;
+        }
+      }
+
+      if (Math.abs(d.vx) < MIN_VEL / s) d.vx = 0;
+      if (d.vx === 0 && d.vy === 0 && d.y + h >= yMax0 - 0.5) {
+        d.isPhysics = false;
+        d.outer.classList.remove('physics');
+      }
+
+      d.outer.style.left = d.x + 'px';
+      d.outer.style.top = d.y + 'px';
+    });
+
+    if (anyActive) {
+      requestAnimationFrame(step);
+    } else {
+      state.physicsRunning = false;
+    }
+  }
+  requestAnimationFrame(step);
+}
+
+// --- Properties panel wiring -----------------------------------------------
+
+function wireProps() {
+  const sel = () => state.elements.get(state.selectedId);
+
+  document.getElementById('prop-font').addEventListener('change', (e) => {
+    const d = sel(); if (!d) return;
+    d.fontFamily = e.target.value; applyStyle(d);
+  });
+  document.getElementById('prop-size').addEventListener('input', (e) => {
+    const d = sel(); if (!d) return;
+    d.fontSize = +e.target.value;
+    document.getElementById('size-val').textContent = d.fontSize;
+    applyStyle(d);
+  });
+  document.getElementById('prop-stretch').addEventListener('input', (e) => {
+    const d = sel(); if (!d) return;
+    d.stretch = +e.target.value / 100;
+    document.getElementById('stretch-val').textContent = e.target.value + '%';
+    applyStyle(d);
+  });
+  document.getElementById('prop-slant').addEventListener('input', (e) => {
+    const d = sel(); if (!d) return;
+    d.slant = +e.target.value;
+    document.getElementById('slant-val').textContent = e.target.value + '°';
+    applyStyle(d);
+  });
+  document.getElementById('prop-color').addEventListener('input', (e) => {
+    const d = sel(); if (!d) return;
+    d.color = e.target.value; applyStyle(d);
+  });
+  document.getElementById('prop-effect').addEventListener('change', (e) => {
+    const d = sel(); if (!d) return;
+    d.effect = e.target.value; applyStyle(d);
+  });
+  document.getElementById('prop-bold').addEventListener('click', () => {
+    const d = sel(); if (!d) return;
+    d.bold = !d.bold; applyStyle(d); updatePropsPanel();
+  });
+  document.getElementById('prop-italic').addEventListener('click', () => {
+    const d = sel(); if (!d) return;
+    d.italic = !d.italic; applyStyle(d); updatePropsPanel();
+  });
+  document.getElementById('prop-delete').addEventListener('click', () => {
+    const d = sel(); if (!d) return;
+    d.outer.remove();
+    state.elements.delete(d.id);
+    selectText(null);
+  });
+  document.getElementById('prop-duplicate').addEventListener('click', () => {
+    const d = sel(); if (!d) return;
+    const copy = createTextElement(d.x + 24, d.y + 24, {
+      text: d.text, fontSize: d.fontSize, fontFamily: d.fontFamily,
+      color: d.color, bold: d.bold, italic: d.italic,
+      stretch: d.stretch, slant: d.slant, effect: d.effect
+    });
+  });
+}
+
+// --- Toolbar ---------------------------------------------------------------
+
+function wireToolbar() {
+  document.getElementById('btn-add-text').addEventListener('click', () => {
+    if (state.mode === 'paint') setMode('normal');
+    // Drop the caret at the visible viewport center
+    const lp = viewportToLocal(window.innerWidth / 2, window.innerHeight / 2);
+    createTextElement(lp.x, lp.y, { quiet: true });
+  });
+  document.getElementById('btn-paint').addEventListener('click', () => {
+    setMode(state.mode === 'paint' ? 'normal' : 'paint');
+  });
+  document.getElementById('btn-bg').addEventListener('click', () => {
+    const panel = document.getElementById('bg-props');
+    const isShowing = panel.classList.contains('show');
+    if (isShowing) {
+      panel.classList.remove('show');
+    } else {
+      panel.classList.add('show');
+      document.getElementById('text-props').classList.remove('show');
+      selectText(null);
+    }
+  });
+  document.getElementById('btn-clear').addEventListener('click', () => {
+    if (state.elements.size === 0) {
+      const c = document.getElementById('paint-canvas');
+      c.getContext('2d').clearRect(0, 0, c.width, c.height);
+      showHint('Cleared');
+      return;
+    }
+    if (!confirm('Clear all text and painting?')) return;
+    state.elements.forEach((d) => d.outer.remove());
+    state.elements.clear();
+    selectText(null);
+    const c = document.getElementById('paint-canvas');
+    c.getContext('2d').clearRect(0, 0, c.width, c.height);
+    showHint('Cleared');
+  });
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  const canvas = document.getElementById('paint-canvas');
+  const paintBtn = document.getElementById('btn-paint');
+  const paintProps = document.getElementById('paint-props');
+  if (mode === 'paint') {
+    canvas.classList.add('active');
+    paintBtn.classList.add('active');
+    paintProps.classList.add('show');
+    document.getElementById('text-props').classList.remove('show');
+    document.getElementById('bg-props').classList.remove('show');
+    selectText(null);
+    showHint('Paint mode — click and drag to draw');
+  } else {
+    canvas.classList.remove('active');
+    paintBtn.classList.remove('active');
+    paintProps.classList.remove('show');
+  }
+}
+
+// --- Background ------------------------------------------------------------
+
+function wireBackground() {
+  const container = document.getElementById('bg-templates');
+  BG_TEMPLATES.forEach((tpl, i) => {
+    const card = document.createElement('div');
+    card.className = 'bg-card';
+    card.style.background = tpl.bg;
+    card.title = tpl.name;
+    card.dataset.idx = i;
+    card.addEventListener('click', () => {
+      document.querySelectorAll('.bg-card').forEach(c => c.classList.remove('active'));
+      card.classList.add('active');
+      document.getElementById('bg-layer').style.background = tpl.bg;
+    });
+    container.appendChild(card);
+  });
+  document.getElementById('bg-color').addEventListener('input', (e) => {
+    document.getElementById('bg-layer').style.background = e.target.value;
+    document.querySelectorAll('.bg-card').forEach(c => c.classList.remove('active'));
+  });
+  document.getElementById('bg-image-btn').addEventListener('click', () => {
+    document.getElementById('bg-image-upload').click();
+  });
+  document.getElementById('bg-image-upload').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      document.getElementById('bg-layer').style.background =
+        `url("${ev.target.result}") center / cover no-repeat`;
+      document.querySelectorAll('.bg-card').forEach(c => c.classList.remove('active'));
+    };
+    reader.readAsDataURL(f);
+  });
+  document.getElementById('bg-reset').addEventListener('click', () => {
+    document.getElementById('bg-layer').style.background = '#fafafa';
+    document.querySelectorAll('.bg-card').forEach(c => c.classList.remove('active'));
+    document.getElementById('bg-color').value = '#fafafa';
+  });
+}
+
+// --- Paint -----------------------------------------------------------------
+
+function setupPaint() {
+  const canvas = document.getElementById('paint-canvas');
+  const ctx = canvas.getContext('2d');
+
+  function resizeCanvas() {
+    const tmp = document.createElement('canvas');
+    tmp.width = canvas.width || 1;
+    tmp.height = canvas.height || 1;
+    if (canvas.width > 0 && canvas.height > 0) {
+      tmp.getContext('2d').drawImage(canvas, 0, 0);
+    }
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    ctx.drawImage(tmp, 0, 0);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+  }
+  resizeCanvas();
+  window.addEventListener('resize', resizeCanvas);
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (state.mode !== 'paint') return;
+    state.paint.isDrawing = true;
+    const lp = viewportToLocal(e.clientX, e.clientY);
+    state.paint.lastX = lp.x;
+    state.paint.lastY = lp.y;
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+    // dot for single click; brush size kept consistent in screen space
+    ctx.globalCompositeOperation = state.paint.isErasing ? 'destination-out' : 'source-over';
+    ctx.fillStyle = state.paint.color;
+    ctx.beginPath();
+    ctx.arc(lp.x, lp.y, state.paint.size / 2 / viewport.scale, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!state.paint.isDrawing) return;
+    const lp = viewportToLocal(e.clientX, e.clientY);
+    ctx.globalCompositeOperation = state.paint.isErasing ? 'destination-out' : 'source-over';
+    ctx.strokeStyle = state.paint.color;
+    ctx.lineWidth = state.paint.size / viewport.scale;
+    ctx.beginPath();
+    ctx.moveTo(state.paint.lastX, state.paint.lastY);
+    ctx.lineTo(lp.x, lp.y);
+    ctx.stroke();
+    state.paint.lastX = lp.x;
+    state.paint.lastY = lp.y;
+  });
+  function endStroke() { state.paint.isDrawing = false; }
+  canvas.addEventListener('pointerup', endStroke);
+  canvas.addEventListener('pointercancel', endStroke);
+  canvas.addEventListener('pointerleave', endStroke);
+}
+
+function wirePaintProps() {
+  document.getElementById('paint-color').addEventListener('input', (e) => {
+    state.paint.color = e.target.value;
+    state.paint.isErasing = false;
+    document.getElementById('paint-eraser').classList.remove('active');
+  });
+  document.getElementById('paint-size').addEventListener('input', (e) => {
+    state.paint.size = +e.target.value;
+    document.getElementById('paint-size-val').textContent = e.target.value;
+  });
+  document.getElementById('paint-eraser').addEventListener('click', (e) => {
+    state.paint.isErasing = !state.paint.isErasing;
+    e.target.classList.toggle('active', state.paint.isErasing);
+  });
+  document.getElementById('paint-clear').addEventListener('click', () => {
+    const c = document.getElementById('paint-canvas');
+    c.getContext('2d').clearRect(0, 0, c.width, c.height);
+  });
+}
+
+// --- Misc ------------------------------------------------------------------
+
+let hintTimer;
+function showHint(msg, duration = 2400) {
+  const h = document.getElementById('hint');
+  if (!msg) { h.classList.remove('show'); return; }
+  h.textContent = msg;
+  h.classList.add('show');
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => h.classList.remove('show'), duration);
+}
+
+function zoomFromKey(factor) {
+  const newScale = Math.max(viewport.min, Math.min(viewport.max, viewport.scale * factor));
+  if (newScale === viewport.scale) return;
+  const cx = window.innerWidth / 2;
+  const cy = window.innerHeight / 2;
+  const lp = viewportToLocal(cx, cy);
+  viewport.scale = newScale;
+  viewport.x = cx - lp.x * newScale;
+  viewport.y = cy - lp.y * newScale;
+  applyViewport();
+  showZoomHint();
+}
+
+function wireZoom() {
+  // Wheel = zoom toward cursor. Trackpad pinch fires the same event with
+  // ctrlKey, which is handled the same way.
+  window.addEventListener('wheel', (e) => {
+    if (e.target.closest('#toolbar')) return;
+    if (e.target.closest('.side-panel')) return;
+    if (e.target.closest('#paint-props')) return;
+
+    e.preventDefault();
+
+    // Smooth, delta-aware factor: tiny trackpad deltas → small step,
+    // big mouse-wheel deltas → bigger step.
+    const factor = Math.pow(1.0018, -e.deltaY);
+    const newScale = Math.max(viewport.min, Math.min(viewport.max, viewport.scale * factor));
+    if (newScale === viewport.scale) return;
+
+    // Zoom around the cursor: keep the local point under the cursor fixed.
+    const lp = viewportToLocal(e.clientX, e.clientY);
+    viewport.scale = newScale;
+    viewport.x = e.clientX - lp.x * newScale;
+    viewport.y = e.clientY - lp.y * newScale;
+    applyViewport();
+    showZoomHint();
+  }, { passive: false });
+}
+
+function wirePan() {
+  // Middle-mouse-button = grab the canvas and pan it.
+  // We use mousedown/move/up rather than pointer events because Chrome's
+  // middle-button autoscroll intercepts pointer events even after
+  // preventDefault, and not all clients deliver pointermove with button=1.
+  let pan = null;
+
+  document.addEventListener('mousedown', (e) => {
+    if (e.button !== 1) return;
+    // Block panning over UI panels
+    if (e.target.closest('#toolbar')) return;
+    if (e.target.closest('.side-panel')) return;
+    if (e.target.closest('#paint-props')) return;
+    // Suppress the browser's middle-button autoscroll UI
+    e.preventDefault();
+    pan = {
+      startX: e.clientX, startY: e.clientY,
+      vx: viewport.x, vy: viewport.y
+    };
+    document.body.classList.add('panning');
+  });
+
+  document.addEventListener('mousemove', (e) => {
+    if (!pan) return;
+    viewport.x = pan.vx + (e.clientX - pan.startX);
+    viewport.y = pan.vy + (e.clientY - pan.startY);
+    applyViewport();
+  });
+
+  const endPan = (e) => {
+    if (!pan) return;
+    if (e && e.button !== undefined && e.button !== 1) return;
+    pan = null;
+    document.body.classList.remove('panning');
+  };
+  document.addEventListener('mouseup', endPan);
+  // If the user releases outside the window, the next mousedown should still clear panning
+  window.addEventListener('blur', () => {
+    if (pan) { pan = null; document.body.classList.remove('panning'); }
+  });
+}
+
+function wireGlobal() {
+  // Click empty canvas → drop a caret right there and start typing.
+  // No box, just the cursor — exactly like a regular text editor.
+  // We listen on `click` (not pointerdown) so the browser's default
+  // mousedown focus-shift has already completed by the time we focus
+  // the new contenteditable — otherwise it would immediately blur.
+  document.addEventListener('click', (e) => {
+    // After a drag/resize, the browser fires a synthetic click on the
+    // common ancestor of mousedown/mouseup. Suppress that — see
+    // setInteracting() calls in drag/resize handlers.
+    if (state.suppressNextClick) {
+      state.suppressNextClick = false;
+      return;
+    }
+    if (e.target.closest('.text-element')) return;
+    if (e.target.closest('.side-panel')) return;
+    if (e.target.closest('#toolbar')) return;
+    if (e.target.closest('#paint-props')) return;
+    if (state.mode !== 'normal') return;
+    if (e.button !== 0) return;
+
+    // Commit any current edit (exit handler auto-deletes empties)
+    const activeInner = document.querySelector('.text-inner[contenteditable="true"]');
+    if (activeInner) activeInner.blur();
+
+    const lp = viewportToLocal(e.clientX, e.clientY);
+    createTextElement(lp.x, lp.y, { quiet: true });
+  });
+
+  // Keyboard
+  document.addEventListener('keydown', (e) => {
+    const editing = document.activeElement && document.activeElement.isContentEditable;
+    if (editing) {
+      if (e.key === 'Escape') document.activeElement.blur();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === '0') {
+      e.preventDefault();
+      viewport.x = 0; viewport.y = 0; viewport.scale = 1;
+      applyViewport();
+      showHint('Zoom reset to 100%');
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+')) {
+      e.preventDefault();
+      zoomFromKey(1.25);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && (e.key === '-' || e.key === '_')) {
+      e.preventDefault();
+      zoomFromKey(1 / 1.25);
+      return;
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && state.selectedId !== null) {
+      const d = state.elements.get(state.selectedId);
+      if (d) {
+        d.outer.remove();
+        state.elements.delete(d.id);
+        selectText(null);
+      }
+    }
+    if (e.key === 'Escape') {
+      selectText(null);
+      if (state.mode === 'paint') setMode('normal');
+      document.getElementById('bg-props').classList.remove('show');
+    }
+  });
+}
+
+// --- Boot ------------------------------------------------------------------
+
+function init() {
+  wireToolbar();
+  wireProps();
+  wireBackground();
+  setupPaint();
+  wirePaintProps();
+  wireZoom();
+  wirePan();
+  wireGlobal();
+
+  // Initial sample text so the canvas isn't empty
+  setTimeout(() => {
+    showHint('Click anywhere to type · Click text to select · Flick to throw');
+  }, 300);
+}
+
+document.addEventListener('DOMContentLoaded', init);
+</script>
+</body>
+</html>
